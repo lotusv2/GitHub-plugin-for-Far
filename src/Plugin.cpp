@@ -60,7 +60,7 @@ void WINAPI SetStartupInfoW(const PluginStartupInfo* info)
 void WINAPI GetPluginInfoW(PluginInfo* info)
 {
     info->StructSize = sizeof(*info);
-    info->Flags = PF_EDITOR;
+    info->Flags = {}; // No global editor hooks or editor-menu integration.
 
     static const wchar_t* menu[] = { L"GitHub" };
     info->PluginMenu.Guids = &MenuGuid;
