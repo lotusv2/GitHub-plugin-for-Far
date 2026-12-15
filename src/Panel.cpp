@@ -460,9 +460,11 @@ bool FarGitHubPanel::EditFile(const std::wstring& path)
     if (!uploaded)
     {
         // Keep the modified local copy if network upload or SHA validation failed.
-        Error = (Error.empty() ? L"Unable to save changes to GitHub." : Error) +
-                L"\nEdited copy preserved at: " + std::wstring(tempFile);
-        ShowError();
+        const std::wstring cause = Error.empty() ? L"Unable to save changes to GitHub." : Error;
+        const wchar_t* message[] = { L"GitHub", cause.c_str(),
+            L"Edited copy preserved at:", tempFile };
+        GPluginInfo.Message(&MainGuid, nullptr, FMSG_ERRORTYPE | FMSG_MB_OK,
+                            nullptr, message, std::size(message), 1);
         return false;
     }
 
