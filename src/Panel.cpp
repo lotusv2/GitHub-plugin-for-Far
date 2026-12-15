@@ -389,16 +389,83 @@ intptr_t FarGitHubPanel::SetDirectory(const wchar_t* directory, OPERATION_MODES)
 bool FarGitHubPanel::EditFile(const std::wstring& path)
 {
     GitHubClient client(Token, Repository, CurrentBranch);
-    std::string content;
+    std::string originalContent;
     std::wstring sha;
-    if (!client.GetFile(path, content, sha, Error)) { ShowError(); return false; }
+    if (!client.GetFile(path, originalContent, sha, Error))
+    {
+        ShowError();
+        return false;
+    }
+
     wchar_t tempPath[MAX_PATH] = {}, tempFile[MAX_PATH] = {};
-    GetTempPathW(MAX_PATH, tempPath);
-    if (!GetTempFileNameW(tempPath, L"gh", 0, tempFile)) { Error = L"Unable to create temporary file"; ShowError(); return false; }
-    { std::ofstream file(tempFile, std::ios::binary); if (!file) { DeleteFileW(tempFile); Error = L"Unable to create temporary file"; ShowError(); return false; } file.write(content.data(), static_cast<std::streamsize>(content.size())); }
-    BeginGitHubEditorSession(tempFile, path, sha, Token, Repository, CurrentBranch);
-    GPluginInfo.Editor(tempFile, path.c_str(), 0, 0, -1, -1, 0, 1, 1, CP_DEFAULT);
-    EndGitHubEditorSession();
+    if (!GetTempPathW(MAX_PATH, tempPath) || !GetTempFileNameW(tempPath, L"gh", 0, tempFile))
+    {
+        Error = L"Unable to create temporary file.";
+        ShowError();
+        return false;
+    }
+
+    {
+        std::ofstream file(tempFile, std::ios::binary | std::ios::trunc);
+        if (!file || !file.write(originalContent.data(), static_cast<std::streamsize>(originalContent.size())))
+        {
+            DeleteFileW(tempFile);
+            Error = L"Unable to write temporary file.";
+            ShowError();
+            return false;
+        }
+    }
+
+    // Far handles F2, Esc, F10 and its own save/discard/cancel dialogs.
+    // There is no global editor input hook: only committed changes in this
+    // temporary file are uploaded after the modal editor has closed.
+    const intptr_t result = GPluginInfo.Editor(tempFile, path.c_str(), 0, 0, -1, -1, 0, 1, 1, CP_DEFAULT);
+    if (result == EEC_OPEN_ERROR || result == EEC_LOADING_INTERRUPTED)
+    {
+        DeleteFileW(tempFile);
+        Error = L"Unable to open GitHub file in the Far editor.";
+        ShowError();
+        return false;
+    }
+
+    std::ifstream editedFile(tempFile, std::ios::binary);
+    if (!editedFile)
+    {
+        Error = L"Unable to read edited file. Temporary copy: " + std::wstring(tempFile);
+        ShowError();
+        return false;
+    }
+    const std::string editedContent((std::istreambuf_iterator<char>(editedFile)), std::istreambuf_iterator<char>());
+    if (editedFile.bad())
+    {
+        Error = L"Unable to read edited file. Temporary copy: " + std::wstring(tempFile);
+        ShowError();
+        return false;
+    }
+    editedFile.close();
+
+    if (editedContent == originalContent)
+    {
+        DeleteFileW(tempFile);
+        return true;
+    }
+
+    const bool uploaded = RunGitHubProgress(
+        L"Saving changes to GitHub...",
+        [&]()
+        {
+            return client.PutFile(path, editedContent, sha, L"Update " + path, Error);
+        });
+
+    if (!uploaded)
+    {
+        // Keep the modified local copy if network upload or SHA validation failed.
+        Error = (Error.empty() ? L"Unable to save changes to GitHub." : Error) +
+                L"\nEdited copy preserved at: " + std::wstring(tempFile);
+        ShowError();
+        return false;
+    }
+
     DeleteFileW(tempFile);
     return true;
 }
